@@ -1,4 +1,6 @@
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 import numpy as np
 from mini_engine import Graph, Node, TensorType, InferenceSession, infer_types
 from mini_engine.memory import Arena, liveness, live_peak, plan_memory, aligned_region
@@ -7,6 +9,39 @@ from examples.models import model, memory_model
 
 
 class TestEngine(unittest.TestCase):
+    def test_formatted_plans_with_long_names(self):
+        name = "a_tensor_name_longer_than_the_old_fixed_column_width"
+        graph = Graph({"x": TensorType((2,))}, {},
+                      [Node("Relu", ("x",), name)], (name,))
+        session = InferenceSession(graph)
+        original_plan = session.execution_plan()
+        for method in (session.print_execution_plan, session.print_memory_plan):
+            with self.subTest(method=method.__name__):
+                output = StringIO()
+                with redirect_stdout(output):
+                    method()
+                lines = output.getvalue().splitlines()
+                header, row = lines[1], lines[3]
+                self.assertIn(name, row)
+                self.assertEqual([i for i, c in enumerate(header) if c == "|"],
+                                 [i for i, c in enumerate(row) if c == "|"])
+                self.assertNotIn("{", row)
+        self.assertEqual(session.execution_plan(), original_plan)
+
+    def test_formatted_plans_without_nodes_and_without_static_offsets(self):
+        graph = Graph({}, {"y": np.ones((2,), np.float32)}, [], ("y",))
+        with redirect_stdout(StringIO()) as output:
+            session = InferenceSession(graph)
+            session.print_execution_plan()
+            session.print_memory_plan()
+        self.assertIn("Planned capacity: 0 bytes", output.getvalue())
+        graph, _, _ = model()
+        with redirect_stdout(StringIO()) as output:
+            InferenceSession(graph, memory_strategy="naive", executor="parallel").print_execution_plan()
+        rows = output.getvalue().splitlines()[3:]
+        self.assertTrue(rows)
+        self.assertTrue(all(row.split("|")[-1].strip() == "-" for row in rows))
+
     def test_all_strategies(self):
         graph, feeds, ref = model()
         for opt in (True, False):

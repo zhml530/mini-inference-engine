@@ -37,7 +37,7 @@ def main():
     scores = next(iter(output.values()))
     print(f"Predicted digit: {int(np.argmax(scores))}")
     print(f"Scores: {scores}")
-    print(session.execution_plan())
+    session.print_execution_plan()
     session.print_memory_plan()
     print(session.summary())
     session.profiler.export_trace(args.trace)

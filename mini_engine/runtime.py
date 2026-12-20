@@ -12,6 +12,21 @@ from .memory import Arena, liveness, live_peak, plan_memory, aligned_region
 from .kernels import KernelRegistry
 
 
+def _print_table(headers, rows, numeric_columns=()):
+    rows = [[str(value) for value in row] for row in rows]
+    widths = [max([len(header)] + [len(row[i]) for row in rows])
+              for i, header in enumerate(headers)]
+
+    def format_row(row):
+        return " | ".join(value.rjust(width) if i in numeric_columns else value.ljust(width)
+                          for i, (value, width) in enumerate(zip(row, widths)))
+
+    print(format_row(headers))
+    print("-+-".join("-" * width for width in widths))
+    for row in rows:
+        print(format_row(row))
+
+
 def critical_path(graph, costs):
     """Longest dependency path with node weights; ignores resource constraints."""
     by_value, paths = {}, {}
@@ -185,10 +200,14 @@ class InferenceSession:
                         "persistent_weight_bytes": sum(v.nbytes for v in self.graph.constants.values())}
 
     def print_memory_plan(self):
-        print("Value                 begin end bytes     offset")
-        for x in self.intervals:
-            print(f"{x.name:20} {x.begin:5} {x.end:3} {x.size:9} {self.plan.offsets[x.name]:9}")
-        print("Logical serial peak:", live_peak(self.intervals), "planned capacity:", self.plan.capacity)
+        print("Memory plan (serial)")
+        _print_table(("Value", "Begin", "End", "Bytes", "Offset (B)"),
+                     [(x.name, x.begin, x.end, f"{x.size:,}", f"{self.plan.offsets[x.name]:,}")
+                      for x in self.intervals], numeric_columns=(1, 2, 3, 4))
+        print(f"Logical serial peak: {live_peak(self.intervals):,} bytes | "
+              f"Planned capacity: {self.plan.capacity:,} bytes")
+        if self.executor == "parallel":
+            print("Serial memory plan is not used by the parallel executor.")
 
     def execution_plan(self):
         """Lower graph nodes to a simple device/kernel/storage dispatch plan."""
@@ -196,6 +215,13 @@ class InferenceSession:
                  "inputs": n.inputs, "output": n.output,
                  "offset": self.plan.offsets[n.output] if self.strategy == "static_plan" else None}
                 for i, n in enumerate(self.order)]
+
+    def print_execution_plan(self):
+        print("Execution plan")
+        _print_table(("Index", "Kernel", "Device", "Inputs", "Output", "Offset (B)"),
+                     [(row["index"], row["kernel"], row["device"], ", ".join(row["inputs"]),
+                       row["output"], f'{row["offset"]:,}' if row["offset"] is not None else "-")
+                      for row in self.execution_plan()], numeric_columns=(0, 5))
 
     def summary(self):
         costs = {e["value"]: e["duration_us"] for e in self.profiler.events}

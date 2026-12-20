@@ -4,7 +4,7 @@ A teaching-oriented Python inference engine for engineers familiar with C++, ONN
 
 ## 1. Windows Quick Start
 
-Requires Python 3.10+. No GPU or ONNX Runtime is needed, and the basic examples require no model downloads. Install all Python dependencies (NumPy, ONNX, and Pillow) using requirements.txt.
+Requires Python 3.10+. No GPU or ONNX Runtime is needed. The MNIST model and test images are included in this repository, so no model or image downloads are required to run the examples. Install all Python dependencies (NumPy, ONNX, and Pillow) using requirements.txt.
 
 ### 1.1 Dependencies and Basic Examples
 
@@ -33,16 +33,13 @@ examples.onnx_demo generates a small ONNX model and runs it using this engine. N
 
 Run the approximately 26 KB [MNIST-12 ONNX model](https://huggingface.co/onnxmodelzoo/mnist-12) using this engine's NumPy kernels, including Conv, MaxPool, and MatMul. Execution does not use ONNX Runtime.
 
-Download the model and prepare test images for the first run. Internet access is required; skip the corresponding steps if you already have the model or images.
+The repository includes models\mnist-12.onnx and ten real MNIST test images, models\mnist-test\digit-0.png through digit-9.png. After installing the dependencies, run inference directly from the repository root:
 
 ```powershell
-New-Item -ItemType Directory -Force models | Out-Null
-curl.exe -fL "https://huggingface.co/onnxmodelzoo/mnist-12/resolve/main/mnist-12.onnx" -o models\mnist-12.onnx
-.\.venv\Scripts\python.exe -m examples.prepare_mnist_inputs
 .\.venv\Scripts\python.exe example.py --image models\mnist-test\digit-7.png
 ```
 
-examples.prepare_mnist_inputs selects one image per digit from the real MNIST test set and saves models\mnist-test\digit-0.png through digit-9.png. If these files already exist, run the final inference command directly.
+No network access is needed for inference. To regenerate the included test images, optionally run `python -m examples.prepare_mnist_inputs` using an environment with the dependencies installed. This preparation script downloads the MNIST test set and selects one image per digit; it requires internet access when the dataset is not cached.
 
 | Parameter | Description |
 |---|---|
@@ -96,7 +93,7 @@ from examples.models import model
 graph, feeds, reference = model()
 s = InferenceSession(graph, optimize=True, memory_strategy="static_plan")
 result = s.run(feeds)
-print(s.execution_plan())
+s.print_execution_plan()
 s.print_memory_plan()
 print(s.summary())
 s.profiler.export_trace("trace.json")
