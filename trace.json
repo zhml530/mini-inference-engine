@@ -1,0 +1,85 @@
+{
+  "traceEvents": [
+    {
+      "name": "Conv Convolution28_Output_0",
+      "cat": "kernel",
+      "ph": "X",
+      "pid": 1,
+      "tid": 39700,
+      "ts": 108.0,
+      "dur": 1509.7
+    },
+    {
+      "name": "AddRelu ReLU32_Output_0",
+      "cat": "kernel",
+      "ph": "X",
+      "pid": 1,
+      "tid": 39700,
+      "ts": 1674.8,
+      "dur": 100.2
+    },
+    {
+      "name": "MaxPool Pooling66_Output_0",
+      "cat": "kernel",
+      "ph": "X",
+      "pid": 1,
+      "tid": 39700,
+      "ts": 1787.3,
+      "dur": 207.5
+    },
+    {
+      "name": "Conv Convolution110_Output_0",
+      "cat": "kernel",
+      "ph": "X",
+      "pid": 1,
+      "tid": 39700,
+      "ts": 2009.2,
+      "dur": 2317.5
+    },
+    {
+      "name": "AddRelu ReLU114_Output_0",
+      "cat": "kernel",
+      "ph": "X",
+      "pid": 1,
+      "tid": 39700,
+      "ts": 4386.6,
+      "dur": 31.5
+    },
+    {
+      "name": "MaxPool Pooling160_Output_0",
+      "cat": "kernel",
+      "ph": "X",
+      "pid": 1,
+      "tid": 39700,
+      "ts": 4431.5,
+      "dur": 132.5
+    },
+    {
+      "name": "Reshape Pooling160_Output_0_reshape0",
+      "cat": "kernel",
+      "ph": "X",
+      "pid": 1,
+      "tid": 39700,
+      "ts": 4576.8,
+      "dur": 5.0
+    },
+    {
+      "name": "MatMul Times212_Output_0",
+      "cat": "kernel",
+      "ph": "X",
+      "pid": 1,
+      "tid": 39700,
+      "ts": 4591.2,
+      "dur": 305.5
+    },
+    {
+      "name": "Add Plus214_Output_0",
+      "cat": "kernel",
+      "ph": "X",
+      "pid": 1,
+      "tid": 39700,
+      "ts": 4932.9,
+      "dur": 9.7
+    }
+  ]
+}

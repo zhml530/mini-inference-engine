@@ -1,18 +1,18 @@
 """Optional ONNX subset importer. The engine never delegates execution to ORT."""
 import numpy as np
 from .ir import Graph, Node, TensorType, infer_types
+import onnx
+from onnx import numpy_helper, helper
 
 
 def load_onnx(path):
-    import onnx
-    from onnx import numpy_helper, helper
     model = onnx.load(path)
     onnx.checker.check_model(model)
     if any(o.domain not in ("", "ai.onnx") for o in model.opset_import):
         raise NotImplementedError("Only default ONNX domain")
     opset = max(o.version for o in model.opset_import)
-    if not 13 <= opset <= 17:
-        raise NotImplementedError("Teaching importer supports opsets 13–17 only")
+    if not 12 <= opset <= 17:
+        raise NotImplementedError("Teaching importer supports opsets 12–17 only")
     g = model.graph
     constants = {v.name: numpy_helper.to_array(v).copy() for v in g.initializer}
     inputs = {}
@@ -27,12 +27,23 @@ def load_onnx(path):
         inputs[v.name] = TensorType(tuple(d.dim_value for d in tt.shape.dim))
     nodes = []
     allowed = {"Add", "Sub", "Mul", "Div", "MatMul", "Relu", "Sigmoid", "Softmax",
-               "Transpose", "Identity", "Concat", "Reshape", "ReduceMean"}
+               "Transpose", "Identity", "Concat", "Reshape", "ReduceMean", "Conv", "MaxPool"}
     for n in g.node:
         if n.domain not in ("", "ai.onnx") or n.op_type not in allowed or len(n.output) != 1:
             raise NotImplementedError(n.op_type)
         attrs = {a.name: helper.get_attribute_value(a) for a in n.attribute}
         ins = tuple(n.input)
+        if n.op_type == "Softmax" and opset < 13:
+            raise NotImplementedError("Softmax requires opset 13 or newer")
+        if n.op_type in {"Conv", "MaxPool"}:
+            supported: set[str] = {"kernel_shape", "strides", "pads", "auto_pad", "dilations"}
+            supported |= {"group"} if n.op_type == "Conv" else {"ceil_mode", "storage_order"}
+            if set(attrs) - supported:
+                raise NotImplementedError(f"Unsupported {n.op_type} attributes")
+            if isinstance(attrs.get("auto_pad"), bytes):
+                attrs["auto_pad"] = attrs["auto_pad"].decode("ascii")
+            if any(not name for name in ins):
+                raise NotImplementedError("Empty optional spatial inputs are not supported")
         if n.op_type == "Reshape":
             if len(ins) != 2 or ins[1] not in constants or attrs.get("allowzero", 0):
                 raise NotImplementedError("Reshape requires constant shape and allowzero=0")

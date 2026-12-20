@@ -3,7 +3,56 @@ from math import prod
 import numpy as np
 
 
+def spatial_parameters(shape, kernel, attrs):
+    if len(shape) != 4 or len(kernel) != 2 or any(k <= 0 for k in kernel):
+        raise ValueError("Expected NCHW input and a positive 2-D kernel")
+    strides = tuple(attrs.get("strides", (1, 1)))
+    pads = tuple(attrs.get("pads", (0, 0, 0, 0)))
+    if len(strides) != 2 or any(s <= 0 for s in strides):
+        raise ValueError("Expected two positive strides")
+    if len(pads) != 4 or any(p < 0 for p in pads):
+        raise ValueError("Expected four nonnegative pads")
+    if tuple(attrs.get("dilations", (1, 1))) != (1, 1):
+        raise NotImplementedError("Only dilation=1 is supported")
+    auto_pad = attrs.get("auto_pad", "NOTSET")
+    if auto_pad in {"SAME_UPPER", "SAME_LOWER"}:
+        total = [max(0, ((size + stride - 1) // stride - 1) * stride + k - size)
+                 for size, stride, k in zip(shape[2:], strides, kernel)]
+        before = [p // 2 if auto_pad == "SAME_UPPER" else (p + 1) // 2
+                  for p in total]
+        pads = (*before, *(p - b for p, b in zip(total, before)))
+    elif auto_pad == "VALID":
+        pads = (0, 0, 0, 0)
+    elif auto_pad != "NOTSET":
+        raise ValueError("Unsupported auto_pad")
+    output = tuple((size + pads[i] + pads[i + 2] - k) // stride + 1
+                   for i, (size, k, stride) in enumerate(zip(shape[2:], kernel, strides)))
+    if any(size <= 0 for size in output):
+        raise ValueError("Spatial output dimensions must be positive")
+    return strides, pads, output
+
+
 def infer_shape(op, shapes, attrs):
+    if op == "Conv":
+        if len(shapes) not in (2, 3) or len(shapes[1]) != 4:
+            raise ValueError("Conv requires input, OIHW weights, and optional bias")
+        if attrs.get("group", 1) != 1:
+            raise NotImplementedError("Only group=1 Conv is supported")
+        x, w = shapes[:2]
+        kernel = tuple(attrs.get("kernel_shape", w[2:]))
+        _, _, spatial = spatial_parameters(x, kernel, attrs)
+        if kernel != w[2:] or x[1] != w[1]:
+            raise ValueError("Conv kernel or channel mismatch")
+        if len(shapes) == 3 and shapes[2] != (w[0],):
+            raise ValueError("Conv bias must have one value per output channel")
+        return (x[0], w[0], *spatial)
+    if op == "MaxPool":
+        if len(shapes) != 1:
+            raise ValueError("MaxPool requires one input")
+        if attrs.get("ceil_mode", 0) or attrs.get("storage_order", 0):
+            raise NotImplementedError("Only floor-mode, row-major MaxPool is supported")
+        _, _, spatial = spatial_parameters(shapes[0], tuple(attrs["kernel_shape"]), attrs)
+        return (*shapes[0][:2], *spatial)
     binary = {"Add", "Sub", "Mul", "Div", "AddRelu"}
     unary = {"Relu", "Sigmoid", "Softmax", "Identity", "Reshape", "Transpose"}
     expected = 2 if op in binary or op == "MatMul" else 1
@@ -73,7 +122,8 @@ class KernelRegistry:
             "ReduceMean": lambda xs, out, a: np.mean(xs[0], axis=a.get("axis", -1),
                                                        keepdims=a.get("keepdims", True), out=out),
             "AddRelu": self.add_relu, "Sigmoid": self.sigmoid, "Softmax": self.softmax,
-        })
+            "Conv": self.conv, "MaxPool": self.max_pool,
+        })  # ty: ignore[no-matching-overload]
 
     @staticmethod
     def add_relu(xs, out, attrs):
@@ -91,6 +141,29 @@ class KernelRegistry:
         np.subtract(xs[0], np.max(xs[0], axis=axis, keepdims=True), out=out)
         np.exp(out, out=out)
         np.divide(out, np.sum(out, axis=axis, keepdims=True), out=out)
+
+    @staticmethod
+    def spatial_windows(x, kernel, attrs, padding_value):
+        strides, pads, spatial = spatial_parameters(x.shape, kernel, attrs)
+        if any(pads):
+            x = np.pad(x, ((0, 0), (0, 0), (pads[0], pads[2]), (pads[1], pads[3])),
+                       constant_values=padding_value)
+        windows = np.lib.stride_tricks.sliding_window_view(x, kernel, axis=(2, 3))
+        return windows[:, :, :spatial[0] * strides[0]:strides[0],
+                       :spatial[1] * strides[1]:strides[1]]
+
+    @staticmethod
+    def conv(xs, out, attrs):
+        windows = KernelRegistry.spatial_windows(xs[0], xs[1].shape[2:], attrs, 0)
+        np.einsum("nchwkl,ockl->nohw", windows, xs[1], out=out, optimize=True)
+        if len(xs) == 3:
+            np.add(out, xs[2].reshape(1, -1, 1, 1), out=out)
+
+    @staticmethod
+    def max_pool(xs, out, attrs):
+        windows = KernelRegistry.spatial_windows(xs[0], tuple(attrs["kernel_shape"]),
+                                                attrs, -np.inf)
+        np.max(windows, axis=(-2, -1), out=out)
 
     def execute(self, node, inputs, out):
         self.kernels[node.op](inputs, out, node.attrs)
