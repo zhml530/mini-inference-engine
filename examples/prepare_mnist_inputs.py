@@ -1,13 +1,12 @@
 """Download real MNIST test images and prepare inputs for mnist-12.onnx."""
 import argparse
 import gzip
-from pathlib import Path
 import struct
-from urllib.request import urlopen
 import zlib
+from pathlib import Path
+from urllib.request import urlopen
 
 import numpy as np
-
 
 BASE_URL = "https://storage.googleapis.com/cvdf-datasets/mnist/"
 

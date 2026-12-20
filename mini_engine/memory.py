@@ -1,7 +1,8 @@
 """Actual NumPy-buffer suballocation; no hidden tensor allocation for planned outputs."""
+from collections import Counter
 from dataclasses import dataclass
 from itertools import combinations
-from collections import Counter
+
 import numpy as np
 
 ALIGN = 64

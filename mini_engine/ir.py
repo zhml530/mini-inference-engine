@@ -1,6 +1,7 @@
 """Small SSA graph IR: single-result, pure, static-shape float32 operators."""
-from dataclasses import dataclass, field
 from collections import deque
+from dataclasses import dataclass, field
+
 import numpy as np
 
 

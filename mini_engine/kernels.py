@@ -1,5 +1,6 @@
 """Kernel registry + shape contracts. Outputs are allocated by the runtime."""
 from math import prod
+
 import numpy as np
 
 

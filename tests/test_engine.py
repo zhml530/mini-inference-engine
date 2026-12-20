@@ -1,11 +1,13 @@
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
+
 import numpy as np
-from mini_engine import Graph, Node, TensorType, InferenceSession, infer_types
-from mini_engine.memory import Arena, liveness, live_peak, plan_memory, aligned_region
+
+from examples.models import memory_model, model
+from mini_engine import Graph, InferenceSession, Node, TensorType, infer_types
+from mini_engine.memory import Arena, live_peak
 from mini_engine.runtime import critical_path
-from examples.models import model, memory_model
 
 
 class TestEngine(unittest.TestCase):

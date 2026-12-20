@@ -1,7 +1,9 @@
 """Pure graph rewrites; all passes preserve externally visible output names."""
-from copy import deepcopy
 import json
+from copy import deepcopy
+
 import numpy as np
+
 from .ir import Node, infer_types
 from .kernels import KernelRegistry
 

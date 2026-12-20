@@ -1,5 +1,11 @@
 # Mini Inference Engine — 基础实验室
 
+[![CI](https://github.com/zhml530/mini-inference-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/zhml530/mini-inference-engine/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+[English](README.md) | 简体中文
+
 一个面向熟悉 C++、ONNX Runtime 和 CUDA 的工程师的教学版 Python 推理引擎。目标是展示真实的图优化、Tensor Buffer 复用与执行机制，而不是替代生产推理框架。NumPy 是计算后端；图调度和 Arena 管理由引擎负责。
 
 ## 1. Windows 快速开始
@@ -159,3 +165,7 @@ flowchart LR
 ## 8. 验证
 
 核心 CPU 模块已在 Windows、Python 3.11 和 NumPy 2.4.6 环境中通过验证。测试覆盖三种内存策略、图优化与验证、形状推导、并行调度、实际地址复用、Arena 拆分与合并，以及输出持久性。安装 requirements.txt 后，ONNX 测试会将 Conv/MaxPool 输出与 ONNX reference evaluator 比较，并检查图片预处理。
+
+## 许可证
+
+[MIT](LICENSE)。仓库附带的 MNIST 模型和图片沿用其原始许可证。

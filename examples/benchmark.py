@@ -1,8 +1,10 @@
 import argparse
 from time import perf_counter_ns
+
 import numpy as np
-from mini_engine import InferenceSession
+
 from examples.models import model
+from mini_engine import InferenceSession
 
 
 def main():

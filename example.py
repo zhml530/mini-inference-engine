@@ -1,11 +1,13 @@
-"""Run the downloaded MNIST model with an input image."""
+"""Classify a handwritten digit image with the bundled MNIST-12 ONNX model."""
 import argparse
 from pathlib import Path
+
 import numpy as np
+from PIL import Image
 
 from mini_engine import InferenceSession
 from mini_engine.importer import load_onnx
-from PIL import Image
+
 
 def load_image(path):
     with Image.open(path) as image:

@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mini-inference-engine"
+version = "0.1.0"
+description = "A teaching-oriented inference engine: graph IR, optimization passes, memory planning, and a NumPy CPU runtime."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Minliang Zhou" }]
+keywords = ["inference", "onnx", "compiler", "memory-planning", "education"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Intended Audience :: Education",
+    "Intended Audience :: Developers",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["numpy>=1.24,<3"]
+
+[project.optional-dependencies]
+onnx = ["onnx>=1.15,<2", "Pillow>=10,<13"]
+dev = ["mini-inference-engine[onnx]", "pytest>=7", "ruff>=0.6"]
+
+[project.urls]
+Repository = "https://github.com/zhml530/mini-inference-engine"
+Issues = "https://github.com/zhml530/mini-inference-engine/issues"
+
+[tool.setuptools]
+packages = ["mini_engine"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]

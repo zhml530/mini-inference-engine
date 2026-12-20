@@ -1,8 +1,9 @@
 """Optional ONNX subset importer. The engine never delegates execution to ORT."""
 import numpy as np
-from .ir import Graph, Node, TensorType, infer_types
 import onnx
-from onnx import numpy_helper, helper
+from onnx import helper, numpy_helper
+
+from .ir import Graph, Node, TensorType, infer_types
 
 
 def load_onnx(path):

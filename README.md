@@ -1,14 +1,31 @@
 # Mini Inference Engine — Fundamentals Lab
 
+[![CI](https://github.com/zhml530/mini-inference-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/zhml530/mini-inference-engine/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+English | [简体中文](README-cn.md)
+
 A teaching-oriented Python inference engine for engineers familiar with C++, ONNX Runtime, and CUDA. It demonstrates real graph optimization, tensor buffer reuse, and execution mechanisms rather than replacing production inference frameworks. NumPy is the computation backend; the engine handles graph scheduling and arena management.
 
-## 1. Windows Quick Start
+**Highlights**
+
+- **Graph IR + compiler passes** — SSA graph, validation, topological sort, shape inference, constant folding, CSE, DCE, and Add→Relu fusion.
+- **Three memory strategies** — naive allocation, a dynamic best-fit arena with split/coalesce, and an ahead-of-time static offset planner built on live-interval analysis.
+- **Sequential and parallel executors** with a profiler that exports Chrome Trace timelines.
+- **ONNX subset importer** that runs a real MNIST CNN (Conv, MaxPool, MatMul) on its own NumPy kernels, with no ONNX Runtime.
+- Small and readable: about 800 lines of core code, built for reading and modifying.
+
+## 1. Quick Start
 
 Requires Python 3.10+. No GPU or ONNX Runtime is needed. The MNIST model and test images are included in this repository, so no model or image downloads are required to run the examples. Install all Python dependencies (NumPy, ONNX, and Pillow) using requirements.txt.
 
 ### 1.1 Dependencies and Basic Examples
 
+Windows (PowerShell):
+
 ```powershell
+git clone https://github.com/zhml530/mini-inference-engine.git
 cd mini-inference-engine
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -17,7 +34,19 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m examples.benchmark --runs 100 --warmup 10
 ```
 
-If the dependencies are already installed, you can run the python -m commands directly. On Linux/macOS, use the corresponding Python environment (.venv/bin/python). Run the examples as modules from the repository root, not as scripts from the examples directory.
+Linux / macOS:
+
+```bash
+git clone https://github.com/zhml530/mini-inference-engine.git
+cd mini-inference-engine
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python -m examples.demo
+python -m unittest discover -s tests -v
+python -m examples.benchmark --runs 100 --warmup 10
+```
+
+Run the examples as modules from the repository root, not as scripts from the examples directory. The remaining commands in this README use Windows paths; on Linux/macOS, replace `.\.venv\Scripts\python.exe` with `python` and `\` with `/`.
 
 ### 1.2 Local ONNX Example
 
@@ -82,7 +111,7 @@ flowchart TD
 | 4. Memory | memory.py | Calculate live intervals and offsets manually, compare actual pointers, and try a best-fit static planner |
 | 5. Runtime | runtime.py, kernels.py | Change ready-queue priorities, measure parallel overhead, and inspect profiler traces |
 | 6. Import | importer.py, examples/onnx_demo.py, example.py | Start with a small ONNX graph, then run the real MNIST CNN and observe Conv/MaxPool and memory reuse |
-| 7. GPU Extension | docs/GPU-Extension.md | Extend the allocator, kernel, and completion abstractions to CUDA |
+| 7. GPU Extension | [docs/GPU-Extension.md](docs/GPU-Extension.md) (Chinese) | Extend the allocator, kernel, and completion abstractions to CUDA |
 
 ## 4. API Example
 
@@ -159,3 +188,41 @@ These metrics are not process RSS. They exclude NumPy/BLAS internal workspace, P
 ## 8. Validation
 
 The core CPU modules have passed validation on Windows with Python 3.11 and NumPy 2.4.6. Tests cover all three memory strategies, graph optimization and validation, shape inference, parallel scheduling, actual address reuse, arena splitting and coalescing, and output persistence. After installing requirements.txt, the ONNX tests compare Conv/MaxPool outputs with the ONNX reference evaluator and check image preprocessing.
+
+## 9. Project Layout
+
+```text
+mini_engine/
+  ir.py          Graph IR, validation, topological order, shape-inference driver
+  kernels.py     NumPy kernel registry and per-operator shape contracts
+  optimizer.py   Pass manager: constant folding, CSE, DCE, Add+Relu fusion
+  memory.py      Live intervals, static offset planner, dynamic best-fit arena
+  runtime.py     InferenceSession, sequential/parallel executors, profiler
+  importer.py    ONNX subset importer (requires the onnx package)
+  cost.py        Illustrative roofline-style cost model
+examples/        demo, benchmark, ONNX demo, MNIST input preparation
+models/          mnist-12.onnx and ten MNIST test digits
+tests/           unittest suite (runs under pytest too)
+docs/            GPU extension design exercise
+example.py       Command-line MNIST image classifier
+```
+
+## 10. Contributing
+
+Issues and pull requests are welcome. Before opening a PR:
+
+```bash
+pip install -e ".[dev]"
+ruff check .
+python -m unittest discover -s tests -v
+```
+
+Keep changes small and readable: this is a teaching codebase, so clarity beats completeness. New operators need a shape contract in `kernels.infer_shape`, a kernel, and a test against an independent reference (NumPy or the ONNX reference evaluator).
+
+## 11. Acknowledgements
+
+The bundled `models/mnist-12.onnx` comes from the [ONNX Model Zoo](https://github.com/onnx/models) (MNIST-12), and the test digits are taken from the [MNIST](http://yann.lecun.com/exdb/mnist/) test set.
+
+## License
+
+[MIT](LICENSE). The bundled MNIST model and images keep their original licenses.

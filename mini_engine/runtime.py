@@ -1,15 +1,16 @@
 """CPU execution, profiling, scheduling and device placement."""
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
-from copy import deepcopy
-from threading import Lock
-from time import perf_counter_ns
 import json
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from copy import deepcopy
+from threading import Lock, get_ident
+from time import perf_counter_ns
+
 import numpy as np
+
 from .ir import infer_types
-from .optimizer import PassManager
-from .memory import Arena, liveness, live_peak, plan_memory, aligned_region
 from .kernels import KernelRegistry
+from .memory import Arena, aligned_region, live_peak, liveness, plan_memory
+from .optimizer import PassManager
 
 
 def _print_table(headers, rows, numeric_columns=()):
@@ -47,12 +48,11 @@ class Profiler:
         self.elapsed_ms = 0.0
 
     def record(self, n, start, end):
-        import threading
         with self.lock:
             self.events.append({"name": n.op, "value": n.output,
                                 "start_us": (start-self.origin)/1000,
                                 "duration_us": (end-start)/1000,
-                                "thread": threading.get_ident()})
+                                "thread": get_ident()})
 
     def export_trace(self, path):
         trace = [{"name": e["name"]+" "+e["value"], "cat": "kernel", "ph": "X",

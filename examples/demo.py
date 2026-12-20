@@ -1,8 +1,10 @@
-from pathlib import Path
 import json
+from pathlib import Path
+
 import numpy as np
+
+from examples.models import memory_model, model
 from mini_engine import InferenceSession
-from examples.models import model, memory_model
 
 
 def main():

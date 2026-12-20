@@ -1,13 +1,15 @@
 """Optional: generates a tiny ONNX model locally, then imports it."""
 from pathlib import Path
+
 import numpy as np
+
 from mini_engine import InferenceSession
 from mini_engine.importer import load_onnx
 
 
 def main():
     import onnx
-    from onnx import helper, TensorProto, numpy_helper
+    from onnx import TensorProto, helper, numpy_helper
     w = np.arange(12, dtype=np.float32).reshape(3, 4) / 10
     g = helper.make_graph([
         helper.make_node("MatMul", ["x", "w"], ["a"]),
