@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 
 from mini_engine import InferenceSession
-from mini_engine.importer import load_onnx
+from mini_engine.frontend import load_onnx
 
 
 def main():

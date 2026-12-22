@@ -10,11 +10,11 @@ A teaching-oriented Python inference engine for engineers familiar with C++, ONN
 
 **Highlights**
 
-- **Graph IR + compiler passes** — SSA graph, validation, topological sort, shape inference, constant folding, CSE, DCE, and Add→Relu fusion.
+- **Graph IR + compiler passes** — SSA graph with explicit in/out edges, validation, topological sort, shape inference, constant folding, CSE, DCE, and Add→Relu fusion.
 - **Three memory strategies** — naive allocation, a dynamic best-fit arena with split/coalesce, and an ahead-of-time static offset planner built on live-interval analysis.
 - **Sequential and parallel executors** with a profiler that exports Chrome Trace timelines.
 - **ONNX subset importer** that runs a real MNIST CNN (Conv, MaxPool, MatMul) on its own NumPy kernels, with no ONNX Runtime.
-- Small and readable: about 800 lines of core code, built for reading and modifying.
+- Small and readable: about 1,200 lines of core code, built for reading and modifying.
 
 ## 1. Quick Start
 
@@ -65,7 +65,7 @@ Run the approximately 26 KB [MNIST-12 ONNX model](https://huggingface.co/onnxmod
 The repository includes models\mnist-12.onnx and ten real MNIST test images, models\mnist-test\digit-0.png through digit-9.png. After installing the dependencies, run inference directly from the repository root:
 
 ```powershell
-.\.venv\Scripts\python.exe example.py --image models\mnist-test\digit-7.png
+.\.venv\Scripts\python.exe -m examples.mnist_classify --image models\mnist-test\digit-7.png
 ```
 
 No network access is needed for inference. To regenerate the included test images, optionally run `python -m examples.prepare_mnist_inputs` using an environment with the dependencies installed. This preparation script downloads the MNIST test set and selects one image per digit; it requires internet access when the dataset is not cached.
@@ -77,7 +77,7 @@ No network access is needed for inference. To regenerate the included test image
 | `--trace` | Optional trace output path; defaults to trace.json in the current directory |
 
 ```powershell
-.\.venv\Scripts\python.exe example.py --image models\mnist-test\digit-3.png --model models\mnist-12.onnx --trace mnist-trace.json
+.\.venv\Scripts\python.exe -m examples.mnist_classify --image models\mnist-test\digit-3.png --model models\mnist-12.onnx --trace mnist-trace.json
 ```
 
 The input should contain a single handwritten digit in **white on a black background**. The example converts it to grayscale, resizes it to 28x28, and divides by 255 to produce a float32 [1,1,28,28] input in [0,1]. It does not automatically invert, crop, or center the image. An alternative --model must still be a single-input MNIST model compatible with this input shape.
@@ -105,13 +105,30 @@ flowchart TD
 
 | Stage | Files to Read | Exercise |
 |---|---|---|
-| 1. Graph IR | ir.py, examples/models.py | Reorder node definitions, introduce an invalid cycle, and check validation |
-| 2. Compiler | ir.py, optimizer.py | Add an Identity elimination pass; verify that all external output names remain unchanged |
-| 3. Graph Optimization | optimizer.py, cost.py | Reorder passes, construct large constant tensors, and add fusion counterexamples with multiple consumers |
-| 4. Memory | memory.py | Calculate live intervals and offsets manually, compare actual pointers, and try a best-fit static planner |
-| 5. Runtime | runtime.py, kernels.py | Change ready-queue priorities, measure parallel overhead, and inspect profiler traces |
-| 6. Import | importer.py, examples/onnx_demo.py, example.py | Start with a small ONNX graph, then run the real MNIST CNN and observe Conv/MaxPool and memory reuse |
-| 7. GPU Extension | [docs/GPU-Extension.md](docs/GPU-Extension.md) (Chinese) | Extend the allocator, kernel, and completion abstractions to CUDA |
+| 1. Graph IR | ir/graph.py, ir/tensor.py, examples/models.py | Print `in_edges`/`out_edges` of every node, reorder node definitions, introduce an invalid cycle, and check validation |
+| 2. Shape Inference | ir/shape_inference.py | Add a shape rule for a new operator and check it on a small graph |
+| 3. Graph Optimization | passes/*.py, analysis/cost.py | Add an Identity elimination pass using `replace_all_uses` + `remove_node`; reorder passes; add fusion counterexamples with multiple consumers |
+| 4. Kernels | kernels/*.py | Implement and register the kernel for the operator from stage 2 |
+| 5. Memory | memory/liveness.py, memory/static_planner.py, memory/arena.py | Calculate live intervals and offsets manually, compare actual pointers, and try a best-fit static planner |
+| 6. Runtime | runtime/session.py, runtime/profiler.py | Change ready-queue priorities, measure parallel overhead, and inspect profiler traces |
+| 7. Import | frontend/onnx_importer.py, examples/onnx_demo.py, examples/mnist_classify.py | Start with a small ONNX graph, then run the real MNIST CNN and observe Conv/MaxPool and memory reuse |
+| 8. GPU Extension | [docs/GPU-Extension.md](docs/GPU-Extension.md) (Chinese) | Extend the allocator, kernel, and completion abstractions to CUDA |
+
+### Graph edges in one minute
+
+Every value is defined once (SSA). An `Edge(src, dst, value, slot)` means "`value` flows from node `src` into input slot `slot` of node `dst`"; `src` is `None` for graph inputs and constants.
+
+```python
+from examples.models import memory_model
+
+graph, _, _ = memory_model()
+a = graph.producer("A")
+graph.out_edges(a)              # A -> B (slot 0), A -> C (slot 0)
+graph.in_edges(graph.producer("D"))  # B -> D (slot 0), C -> D (slot 1)
+graph.successors(a), graph.predecessors(a)
+```
+
+Topological sort, DCE, fusion legality checks, liveness, the parallel scheduler, and the critical-path analysis all walk these edges. Passes change the graph only through `add_node`, `remove_node`, `replace_node`, `set_input`, and `replace_all_uses`, which keep both edge directions in sync.
 
 ## 4. API Example
 
@@ -181,7 +198,7 @@ These metrics are not process RSS. They exclude NumPy/BLAS internal workspace, P
 - CPU backend: static shapes, float32, pure single-output operators, and rank-2 MatMul. Supports NCHW 2-D Conv (group=1, dilation=1, optional bias) and single-output MaxPool (dilation=1, floor mode), with explicit padding, VALID, SAME_UPPER, and SAME_LOWER. Reshape and Transpose always copy into planned outputs rather than introducing complex aliasing.
 - Fusion is a graph-level AddRelu rewrite: two NumPy ufuncs write to the same output. It is not a native fused kernel.
 - The parallel executor uses ThreadPoolExecutor and dependency counts. It only supports naive allocation and retains all outputs until execution finishes, avoiding unsafe application of sequential liveness. The GIL and internal BLAS threads may reduce performance.
-- Device placement is explicitly CPU-only. IR lowering produces an interpreter dispatch plan, not machine code. cost.py is an illustrative analysis model and does not automatically drive the optimizer.
+- Device placement is explicitly CPU-only. IR lowering produces an interpreter dispatch plan, not machine code. analysis/cost.py is an illustrative analysis model and does not automatically drive the optimizer.
 - Dynamic shapes, multi-output operators, control flow, stateful operators, GPU backends, training, quantization, and the full ONNX specification are not supported. The importer implements a limited subset of opsets 12–17 (Softmax only for 13–17) and rejects unsupported attributes or forms. This is not production-grade.
 - Runs within the same session are serialized by a lock. Returned results are independent of reused buffers. Do not expose arena views externally or modify inputs during a run.
 
@@ -191,21 +208,42 @@ The core CPU modules have passed validation on Windows with Python 3.11 and NumP
 
 ## 9. Project Layout
 
+Packages follow the path a model takes through the engine:
+
 ```text
 mini_engine/
-  ir.py          Graph IR, validation, topological order, shape-inference driver
-  kernels.py     NumPy kernel registry and per-operator shape contracts
-  optimizer.py   Pass manager: constant folding, CSE, DCE, Add+Relu fusion
-  memory.py      Live intervals, static offset planner, dynamic best-fit arena
-  runtime.py     InferenceSession, sequential/parallel executors, profiler
-  importer.py    ONNX subset importer (requires the onnx package)
-  cost.py        Illustrative roofline-style cost model
-examples/        demo, benchmark, ONNX demo, MNIST input preparation
-models/          mnist-12.onnx and ten MNIST test digits
-tests/           unittest suite (runs under pytest too)
-docs/            GPU extension design exercise
-example.py       Command-line MNIST image classifier
+  ir/                  1. Graph IR
+    tensor.py            TensorType (static float32 shape)
+    graph.py             Node, Edge, Graph: in/out edges, validation, topological order, mutation API
+    shape_inference.py   Per-operator shape rules + whole-graph propagation
+    visualize.py         Mermaid rendering
+  frontend/            Model importers
+    onnx_importer.py     ONNX subset importer (requires the onnx package)
+  passes/              2. Graph optimization
+    constant_folding.py  cse.py  dce.py  fusion.py
+    pass_manager.py      Runs the pipeline and verifies the graph after every pass
+  kernels/             3. Operator implementations (NumPy)
+    registry.py          Op name -> kernel dispatch
+    elementwise.py  tensor_ops.py  nn.py (Conv, MaxPool)
+  memory/              4. Memory management
+    liveness.py          Live intervals from out-edges
+    static_planner.py    Ahead-of-time offset planner
+    arena.py             Dynamic best-fit arena (split / coalesce)
+    alignment.py         64-byte alignment helpers
+  runtime/             5. Execution
+    session.py           InferenceSession, sequential and parallel executors
+    profiler.py          Kernel timing + Chrome Trace export
+    report.py            Plan tables
+  analysis/            6. Analysis
+    cost.py              Illustrative roofline-style cost model
+    critical_path.py     Longest dependency chain
+examples/              demo, benchmark, ONNX demo, MNIST classifier, MNIST input preparation
+models/                mnist-12.onnx and ten MNIST test digits
+tests/                 One test module per package (runs under pytest too)
+docs/                  GPU extension design exercise
 ```
+
+Dependencies point one way: `ir` ← `kernels` ← `passes`, `memory` ← `runtime`; `frontend` and `analysis` depend only on `ir`.
 
 ## 10. Contributing
 
@@ -217,7 +255,7 @@ ruff check .
 python -m unittest discover -s tests -v
 ```
 
-Keep changes small and readable: this is a teaching codebase, so clarity beats completeness. New operators need a shape contract in `kernels.infer_shape`, a kernel, and a test against an independent reference (NumPy or the ONNX reference evaluator).
+Keep changes small and readable: this is a teaching codebase, so clarity beats completeness. New operators need a shape rule in `mini_engine/ir/shape_inference.py`, a kernel registered in `mini_engine/kernels/registry.py`, and a test against an independent reference (NumPy or the ONNX reference evaluator).
 
 ## 11. Acknowledgements
 

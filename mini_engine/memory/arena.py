@@ -1,82 +1,10 @@
-"""Actual NumPy-buffer suballocation; no hidden tensor allocation for planned outputs."""
+"""Dynamic arena: real NumPy-buffer suballocation with best fit, split, and coalesce."""
 from collections import Counter
 from dataclasses import dataclass
-from itertools import combinations
 
 import numpy as np
 
-ALIGN = 64
-
-
-def align(n):
-    return (max(1, n) + ALIGN - 1) // ALIGN * ALIGN
-
-
-def aligned_region(n):
-    raw = np.empty(n + ALIGN - 1, dtype=np.uint8)
-    shift = (-raw.ctypes.data) % ALIGN
-    return raw[shift:shift + n]
-
-
-@dataclass(frozen=True)
-class Interval:
-    name: str
-    begin: int
-    end: int
-    size: int
-
-
-def liveness(graph, types):
-    order = graph.ordered()
-    last = {}
-    for i, n in enumerate(order):
-        for x in n.inputs:
-            last[x] = i
-    for x in graph.outputs:
-        last[x] = len(order)  # keep until caller-owned result copied
-    return [Interval(n.output, i, last.get(n.output, i), types[n.output].nbytes)
-            for i, n in enumerate(order)]
-
-
-def live_peak(intervals):
-    # Closed intervals: operator reads inputs while writing outputs.
-    return max((sum(x.size for x in intervals if x.begin <= i <= x.end)
-                for i in range(max((x.end for x in intervals), default=0) + 1)), default=0)
-
-
-@dataclass
-class MemoryPlan:
-    intervals: list[Interval]
-    offsets: dict[str, int]
-    capacity: int
-
-    def validate(self):
-        for x in self.intervals:
-            o = self.offsets[x.name]
-            assert o % ALIGN == 0 and o >= 0 and o + align(x.size) <= self.capacity
-        for x, y in combinations(self.intervals, 2):
-            if x.begin <= y.end and y.begin <= x.end:
-                a, b = self.offsets[x.name], self.offsets[y.name]
-                assert a + align(x.size) <= b or b + align(y.size) <= a, (x, y)
-
-
-def plan_memory(intervals):
-    """Linear scan with first-fit gaps among active ranges; deterministic, not optimal."""
-    offsets, active, capacity = {}, [], 0
-    for x in sorted(intervals, key=lambda v: (v.begin, v.name)):
-        active = [a for a in active if a.end >= x.begin]
-        pos = 0
-        for a in sorted(active, key=lambda a: offsets[a.name]):
-            start = offsets[a.name]
-            if pos + align(x.size) <= start:
-                break
-            pos = max(pos, start + align(a.size))
-        offsets[x.name] = pos
-        capacity = max(capacity, pos + align(x.size))
-        active.append(x)
-    plan = MemoryPlan(intervals, offsets, capacity)
-    plan.validate()
-    return plan
+from .alignment import align, aligned_region
 
 
 @dataclass

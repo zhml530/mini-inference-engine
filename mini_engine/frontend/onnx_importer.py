@@ -3,7 +3,7 @@ import numpy as np
 import onnx
 from onnx import helper, numpy_helper
 
-from .ir import Graph, Node, TensorType, infer_types
+from ..ir import Graph, Node, TensorType, infer_types
 
 
 def load_onnx(path):

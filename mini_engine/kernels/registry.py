@@ -1,0 +1,40 @@
+"""Kernel registry: maps an op name to the NumPy function that executes it.
+
+To add an operator: write ``kernel(inputs, out, attrs)``, register it in
+``DEFAULT_KERNELS``, and add its shape rule to ``mini_engine.ir.shape_inference``.
+"""
+from . import elementwise, nn, tensor_ops
+
+DEFAULT_KERNELS = {
+    "Add": elementwise.add,
+    "Sub": elementwise.sub,
+    "Mul": elementwise.mul,
+    "Div": elementwise.div,
+    "Relu": elementwise.relu,
+    "Sigmoid": elementwise.sigmoid,
+    "AddRelu": elementwise.add_relu,
+    "MatMul": tensor_ops.matmul,
+    "Identity": tensor_ops.identity,
+    "Reshape": tensor_ops.reshape,
+    "Transpose": tensor_ops.transpose,
+    "Concat": tensor_ops.concat,
+    "ReduceMean": tensor_ops.reduce_mean,
+    "Softmax": tensor_ops.softmax,
+    "Conv": nn.conv,
+    "MaxPool": nn.max_pool,
+}
+
+
+class KernelRegistry:
+    def __init__(self, kernels=None):
+        self.kernels = dict(DEFAULT_KERNELS if kernels is None else kernels)
+
+    def register(self, op, kernel):
+        self.kernels[op] = kernel
+
+    def execute(self, node, inputs, out):
+        try:
+            kernel = self.kernels[node.op]
+        except KeyError:
+            raise NotImplementedError(f"No kernel registered for {node.op}") from None
+        kernel(inputs, out, node.attrs)

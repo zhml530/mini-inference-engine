@@ -1,10 +1,17 @@
-"""Kernel registry + shape contracts. Outputs are allocated by the runtime."""
+"""Shape inference: per-operator shape rules plus a whole-graph propagation driver.
+
+Shapes are computed without allocating tensors. Every new operator needs a rule in
+``infer_shape`` *and* a kernel in ``mini_engine.kernels``.
+"""
 from math import prod
 
 import numpy as np
 
+from .tensor import TensorType
+
 
 def spatial_parameters(shape, kernel, attrs):
+    """Resolve strides/pads/auto_pad for NCHW Conv and MaxPool; return the output H, W."""
     if len(shape) != 4 or len(kernel) != 2 or any(k <= 0 for k in kernel):
         raise ValueError("Expected NCHW input and a positive 2-D kernel")
     strides = tuple(attrs.get("strides", (1, 1)))
@@ -33,7 +40,12 @@ def spatial_parameters(shape, kernel, attrs):
     return strides, pads, output
 
 
+BINARY_OPS = {"Add", "Sub", "Mul", "Div", "AddRelu"}
+UNARY_OPS = {"Relu", "Sigmoid", "Softmax", "Identity", "Reshape", "Transpose"}
+
+
 def infer_shape(op, shapes, attrs):
+    """Output shape of one operator, given its input shapes and attributes."""
     if op == "Conv":
         if len(shapes) not in (2, 3) or len(shapes[1]) != 4:
             raise ValueError("Conv requires input, OIHW weights, and optional bias")
@@ -54,18 +66,16 @@ def infer_shape(op, shapes, attrs):
             raise NotImplementedError("Only floor-mode, row-major MaxPool is supported")
         _, _, spatial = spatial_parameters(shapes[0], tuple(attrs["kernel_shape"]), attrs)
         return (*shapes[0][:2], *spatial)
-    binary = {"Add", "Sub", "Mul", "Div", "AddRelu"}
-    unary = {"Relu", "Sigmoid", "Softmax", "Identity", "Reshape", "Transpose"}
-    expected = 2 if op in binary or op == "MatMul" else 1
+    expected = 2 if op in BINARY_OPS or op == "MatMul" else 1
     if op == "Concat":
         if not shapes:
             raise ValueError("Concat needs inputs")
-    elif op in binary | unary | {"MatMul", "ReduceMean"}:
+    elif op in BINARY_OPS | UNARY_OPS | {"MatMul", "ReduceMean"}:
         if len(shapes) != expected:
             raise ValueError(f"{op}: expected {expected} inputs")
     else:
         raise NotImplementedError(op)
-    if op in binary:
+    if op in BINARY_OPS:
         return np.broadcast_shapes(*shapes)
     if op == "MatMul":
         a, b = shapes
@@ -108,63 +118,14 @@ def infer_shape(op, shapes, attrs):
     return s
 
 
-class KernelRegistry:
-    def __init__(self):
-        self.kernels = {}
-        for name, func in {"Add": np.add, "Sub": np.subtract, "Mul": np.multiply,
-                           "Div": np.divide, "MatMul": np.matmul}.items():
-            self.kernels[name] = lambda xs, out, attrs, fn=func: fn(*xs, out=out)
-        self.kernels.update({
-            "Identity": lambda xs, out, a: np.copyto(out, xs[0]),
-            "Relu": lambda xs, out, a: np.maximum(xs[0], 0, out=out),
-            "Reshape": lambda xs, out, a: np.copyto(out, xs[0].reshape(out.shape)),
-            "Transpose": lambda xs, out, a: np.copyto(out, xs[0].transpose(a.get("perm"))),
-            "Concat": lambda xs, out, a: np.concatenate(xs, axis=a.get("axis", -1), out=out),
-            "ReduceMean": lambda xs, out, a: np.mean(xs[0], axis=a.get("axis", -1),
-                                                       keepdims=a.get("keepdims", True), out=out),
-            "AddRelu": self.add_relu, "Sigmoid": self.sigmoid, "Softmax": self.softmax,
-            "Conv": self.conv, "MaxPool": self.max_pool,
-        })  # ty: ignore[no-matching-overload]
-
-    @staticmethod
-    def add_relu(xs, out, attrs):
-        np.add(*xs, out=out)
-        np.maximum(out, 0, out=out)
-
-    @staticmethod
-    def sigmoid(xs, out, attrs):
-        # Stable expression, may allocate untracked NumPy temporaries.
-        np.copyto(out, np.exp(-np.logaddexp(np.float32(0), -xs[0])))
-
-    @staticmethod
-    def softmax(xs, out, attrs):
-        axis = attrs.get("axis", -1)
-        np.subtract(xs[0], np.max(xs[0], axis=axis, keepdims=True), out=out)
-        np.exp(out, out=out)
-        np.divide(out, np.sum(out, axis=axis, keepdims=True), out=out)
-
-    @staticmethod
-    def spatial_windows(x, kernel, attrs, padding_value):
-        strides, pads, spatial = spatial_parameters(x.shape, kernel, attrs)
-        if any(pads):
-            x = np.pad(x, ((0, 0), (0, 0), (pads[0], pads[2]), (pads[1], pads[3])),
-                       constant_values=padding_value)
-        windows = np.lib.stride_tricks.sliding_window_view(x, kernel, axis=(2, 3))
-        return windows[:, :, :spatial[0] * strides[0]:strides[0],
-                       :spatial[1] * strides[1]:strides[1]]
-
-    @staticmethod
-    def conv(xs, out, attrs):
-        windows = KernelRegistry.spatial_windows(xs[0], xs[1].shape[2:], attrs, 0)
-        np.einsum("nchwkl,ockl->nohw", windows, xs[1], out=out, optimize=True)
-        if len(xs) == 3:
-            np.add(out, xs[2].reshape(1, -1, 1, 1), out=out)
-
-    @staticmethod
-    def max_pool(xs, out, attrs):
-        windows = KernelRegistry.spatial_windows(xs[0], tuple(attrs["kernel_shape"]),
-                                                attrs, -np.inf)
-        np.max(windows, axis=(-2, -1), out=out)
-
-    def execute(self, node, inputs, out):
-        self.kernels[node.op](inputs, out, node.attrs)
+def infer_types(graph):
+    """Propagate concrete shapes in topological order; returns {value name: TensorType}."""
+    types = dict(graph.inputs)
+    for name, value in graph.constants.items():
+        if not isinstance(value, np.ndarray) or value.dtype != np.float32:
+            raise TypeError(f"{name}: expected float32 ndarray")
+        types[name] = TensorType(value.shape)
+    for node in graph.ordered():
+        shapes = [types[edge.value].shape for edge in graph.in_edges(node)]
+        types[node.output] = TensorType(infer_shape(node.op, shapes, node.attrs))
+    return types

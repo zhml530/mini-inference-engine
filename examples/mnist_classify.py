@@ -1,4 +1,7 @@
-"""Classify a handwritten digit image with the bundled MNIST-12 ONNX model."""
+"""Classify a handwritten digit image with the bundled MNIST-12 ONNX model.
+
+Run from the repository root:  python -m examples.mnist_classify --image models/mnist-test/digit-7.png
+"""
 import argparse
 from pathlib import Path
 
@@ -6,7 +9,9 @@ import numpy as np
 from PIL import Image
 
 from mini_engine import InferenceSession
-from mini_engine.importer import load_onnx
+from mini_engine.frontend import load_onnx
+
+DEFAULT_MODEL = Path(__file__).resolve().parent.parent / "models" / "mnist-12.onnx"
 
 
 def load_image(path):
@@ -20,7 +25,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, required=True,
                         help="Image with a white digit on a black background")
-    parser.add_argument("--model", type=Path, default=Path(__file__).parent / "models" / "mnist-12.onnx")
+    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
     parser.add_argument("--trace", type=Path, default=Path("trace.json"))
     args = parser.parse_args()
     try:

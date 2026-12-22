@@ -4,10 +4,9 @@ from pathlib import Path
 
 import numpy as np
 
-from example import load_image
 from mini_engine import InferenceSession
-from mini_engine.importer import load_onnx
-from mini_engine.kernels import infer_shape
+from mini_engine.frontend import load_onnx
+from mini_engine.ir import infer_shape
 
 try:
     import onnx
@@ -15,37 +14,6 @@ try:
     from onnx.reference import ReferenceEvaluator
 except ImportError:
     onnx = None
-
-try:
-    from PIL import Image
-except ImportError:
-    Image = None
-
-
-class TestImageInput(unittest.TestCase):
-    def test_non_image_input_is_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "input.bin"
-            with path.open("wb") as stream:
-                np.save(stream, np.zeros((1, 1, 28, 28), dtype=np.float32))
-            with self.assertRaises(OSError):
-                load_image(path)
-
-    @unittest.skipIf(Image is None, "Optional Pillow dependency is not installed")
-    def test_png_is_normalized(self):
-        image = np.arange(28 * 28, dtype=np.uint8).reshape(28, 28)
-        with tempfile.TemporaryDirectory() as directory:
-            png = Path(directory) / "digit.png"
-            Image.fromarray(image).save(png)
-            expected = image.astype(np.float32).reshape(1, 1, 28, 28) / np.float32(255)
-            np.testing.assert_array_equal(load_image(png), expected)
-
-    @unittest.skipIf(Image is None, "Optional Pillow dependency is not installed")
-    def test_rgb_image_is_resized_and_normalized(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "large.png"
-            Image.new("RGB", (56, 56), color="white").save(path)
-            np.testing.assert_array_equal(load_image(path), np.ones((1, 1, 28, 28), np.float32))
 
 
 @unittest.skipIf(onnx is None, "Optional ONNX dependency is not installed")

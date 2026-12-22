@@ -28,8 +28,8 @@ dev = ["mini-inference-engine[onnx]", "pytest>=7", "ruff>=0.6"]
 Repository = "https://github.com/zhml530/mini-inference-engine"
 Issues = "https://github.com/zhml530/mini-inference-engine/issues"
 
-[tool.setuptools]
-packages = ["mini_engine"]
+[tool.setuptools.packages.find]
+include = ["mini_engine*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
