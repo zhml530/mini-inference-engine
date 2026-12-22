@@ -37,3 +37,4 @@ jobs:
       - run: python -m examples.demo
       - run: python -m examples.onnx_demo
       - run: python -m examples.mnist_classify --image models/mnist-test/digit-7.png --trace artifacts/mnist-trace.json
+      - run: python -m examples.run_onnx --model models/mnist-12.onnx

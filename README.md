@@ -13,7 +13,7 @@ A teaching-oriented Python inference engine for engineers familiar with C++, ONN
 - **Graph IR + compiler passes** — SSA graph with explicit in/out edges, validation, topological sort, shape inference, constant folding, CSE, DCE, and Add→Relu fusion.
 - **Three memory strategies** — naive allocation, a dynamic best-fit arena with split/coalesce, and an ahead-of-time static offset planner built on live-interval analysis.
 - **Sequential and parallel executors** with a profiler that exports Chrome Trace timelines.
-- **ONNX subset importer** that runs a real MNIST CNN (Conv, MaxPool, MatMul) on its own NumPy kernels, with no ONNX Runtime.
+- **ONNX importer for common CNN models** — a deliberately small set of about 20 operators (grouped/depthwise Conv, BatchNorm, pooling, Resize, Gemm, ...), import-time folding of shape subgraphs, and opsets 7–21. SqueezeNet, DenseNet, MobileNetV2, ShuffleNetV2, and EfficientNet run on the engine's own NumPy kernels and match ONNX Runtime. See [docs/ONNX-Ops.md](docs/ONNX-Ops.md).
 - Small and readable: about 1,200 lines of core code, built for reading and modifying.
 
 ## 1. Quick Start
@@ -83,6 +83,17 @@ No network access is needed for inference. To regenerate the included test image
 The input should contain a single handwritten digit in **white on a black background**. The example converts it to grayscale, resizes it to 28x28, and divides by 255 to produce a float32 [1,1,28,28] input in [0,1]. It does not automatically invert, crop, or center the image. An alternative --model must still be a single-input MNIST model compatible with this input shape.
 
 Output includes `Predicted digit: 7` (for digit-7.png), raw scores for the ten classes, the execution plan, memory plan, and performance statistics. Raw scores are not probabilities. Import the trace file into a timeline viewer supporting Chrome Trace format. Create any custom output directory in advance.
+
+### 1.4 Run Your Own ONNX Model
+
+`examples.run_onnx` loads any ONNX model, runs it on random (or `.npy`) input, and prints timing, the optimized operator mix, and output statistics. `--compare` checks every output against ONNX Runtime when it is installed, otherwise against the slower ONNX reference evaluator.
+
+```powershell
+.\.venv\Scripts\python.exe -m examples.run_onnx --model resnet50-v1-12.onnx --compare
+.\.venv\Scripts\python.exe -m examples.run_onnx --model yolo.onnx --shape images=1,3,640,640
+```
+
+Shapes must be static. A dynamic batch dimension defaults to 1; fix any other dynamic dimension with `--shape NAME=D0,D1,...` (or `load_onnx(path, input_shapes={...})` in Python). If a model uses an unsupported operator, the import error names the operator and the node. [docs/ONNX-Ops.md](docs/ONNX-Ops.md) lists what is supported and which models have been verified.
 
 ## 2. Architecture
 
@@ -195,16 +206,16 @@ These metrics are not process RSS. They exclude NumPy/BLAS internal workspace, P
 
 ## 7. Scope and Non-Goals
 
-- CPU backend: static shapes, float32, pure single-output operators, and rank-2 MatMul. Supports NCHW 2-D Conv (group=1, dilation=1, optional bias) and single-output MaxPool (dilation=1, floor mode), with explicit padding, VALID, SAME_UPPER, and SAME_LOWER. Reshape and Transpose always copy into planned outputs rather than introducing complex aliasing.
+- CPU backend: static shapes, float32, and pure single-output operators. Convolution, pooling, and Resize are 2-D NCHW. Layout operators (Reshape, Transpose, Slice, ...) always copy into planned outputs rather than introducing complex aliasing. See [docs/ONNX-Ops.md](docs/ONNX-Ops.md) for the operator list.
 - Fusion is a graph-level AddRelu rewrite: two NumPy ufuncs write to the same output. It is not a native fused kernel.
 - The parallel executor uses ThreadPoolExecutor and dependency counts. It only supports naive allocation and retains all outputs until execution finishes, avoiding unsafe application of sequential liveness. The GIL and internal BLAS threads may reduce performance.
 - Device placement is explicitly CPU-only. IR lowering produces an interpreter dispatch plan, not machine code. analysis/cost.py is an illustrative analysis model and does not automatically drive the optimizer.
-- Dynamic shapes, multi-output operators, control flow, stateful operators, GPU backends, training, quantization, and the full ONNX specification are not supported. The importer implements a limited subset of opsets 12–17 (Softmax only for 13–17) and rejects unsupported attributes or forms. This is not production-grade.
+- Dynamic shapes, multi-output operators (other than Split, which is lowered), control flow, stateful operators, GPU backends, training, quantization, and the full ONNX specification are not supported. The importer covers opsets 7–21 for the listed operators and rejects unsupported attributes or forms with an error that names the node. This is not production-grade.
 - Runs within the same session are serialized by a lock. Returned results are independent of reused buffers. Do not expose arena views externally or modify inputs during a run.
 
 ## 8. Validation
 
-The core CPU modules have passed validation on Windows with Python 3.11 and NumPy 2.4.6. Tests cover all three memory strategies, graph optimization and validation, shape inference, parallel scheduling, actual address reuse, arena splitting and coalescing, and output persistence. After installing requirements.txt, the ONNX tests compare Conv/MaxPool outputs with the ONNX reference evaluator and check image preprocessing.
+The core CPU modules have passed validation on Windows with Python 3.11 and NumPy 2.4.6. Tests cover all three memory strategies, graph optimization and validation, shape inference, parallel scheduling, actual address reuse, arena splitting and coalescing, and output persistence. After installing requirements.txt, the ONNX tests compare every supported operator (about 40 single-node cases across opsets) with the ONNX reference evaluator, check shape-subgraph folding, and classify all ten bundled MNIST digits. Real ONNX Model Zoo models are checked against ONNX Runtime with `examples.run_onnx --compare`; see [docs/ONNX-Ops.md](docs/ONNX-Ops.md).
 
 ## 9. Project Layout
 
@@ -220,11 +231,13 @@ mini_engine/
   frontend/            Model importers
     onnx_importer.py     ONNX subset importer (requires the onnx package)
   passes/              2. Graph optimization
-    constant_folding.py  cse.py  dce.py  fusion.py
+    constant_folding.py  fold_batchnorm.py  cse.py  dce.py  fusion.py
     pass_manager.py      Runs the pipeline and verifies the graph after every pass
   kernels/             3. Operator implementations (NumPy)
     registry.py          Op name -> kernel dispatch
-    elementwise.py  tensor_ops.py  nn.py (Conv, MaxPool)
+    elementwise.py       Add/Sub/Mul/Div, Relu, Clip, Sigmoid
+    tensor_ops.py        MatMul/Gemm, layout, ReduceMean, Softmax
+    nn.py                Conv, pooling, BatchNorm, Resize
   memory/              4. Memory management
     liveness.py          Live intervals from out-edges
     static_planner.py    Ahead-of-time offset planner
@@ -237,10 +250,10 @@ mini_engine/
   analysis/            6. Analysis
     cost.py              Illustrative roofline-style cost model
     critical_path.py     Longest dependency chain
-examples/              demo, benchmark, ONNX demo, MNIST classifier, MNIST input preparation
+examples/              demo, benchmark, ONNX demo, MNIST classifier, run_onnx (any ONNX model), MNIST input preparation
 models/                mnist-12.onnx and ten MNIST test digits
 tests/                 One test module per package (runs under pytest too)
-docs/                  GPU extension design exercise
+docs/                  ONNX operator support, GPU extension design exercise
 ```
 
 Dependencies point one way: `ir` ← `kernels` ← `passes`, `memory` ← `runtime`; `frontend` and `analysis` depend only on `ir`.

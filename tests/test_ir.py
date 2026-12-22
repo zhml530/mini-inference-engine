@@ -82,7 +82,7 @@ class TestShapeInference(unittest.TestCase):
             Node("Transpose", ("x",), "a", {"perm": [1, 0]}),
             Node("Reshape", ("a",), "b", {"shape": [6]}),
             Node("Concat", ("b", "b"), "c", {"axis": 0}),
-            Node("ReduceMean", ("c",), "y", {"axis": 0, "keepdims": False}),
+            Node("ReduceMean", ("c",), "y", {"axes": [0], "keepdims": False}),
         ], ("y",))
         types = infer_types(g)
         self.assertEqual(types["a"].shape, (3, 2))

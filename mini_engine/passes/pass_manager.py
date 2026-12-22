@@ -8,9 +8,10 @@ from ..ir import infer_types
 from .constant_folding import constant_folding
 from .cse import cse
 from .dce import dce
+from .fold_batchnorm import fold_batchnorm
 from .fusion import fusion
 
-DEFAULT_PIPELINE = (constant_folding, cse, dce, fusion, dce)
+DEFAULT_PIPELINE = (constant_folding, fold_batchnorm, cse, dce, fusion, dce)
 
 
 class PassManager:

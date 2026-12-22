@@ -8,6 +8,8 @@
 
 一个面向熟悉 C++、ONNX Runtime 和 CUDA 的工程师的教学版 Python 推理引擎。目标是展示真实的图优化、Tensor Buffer 复用与执行机制，而不是替代生产推理框架。NumPy 是计算后端；图调度和 Arena 管理由引擎负责。
 
+导入器有意只保留常见 CNN 模型所需的约 20 个 ONNX 算子（分组/深度卷积、BatchNorm、池化、Resize、Gemm 等），支持 opset 7–21，并在导入时折叠形状计算子图。SqueezeNet、DenseNet、MobileNetV2、ShuffleNetV2、EfficientNet 等模型可直接在引擎自己的 NumPy Kernel 上运行，结果与 ONNX Runtime 一致。
+
 ## 1. Windows 快速开始
 
 需要 Python 3.10+，无需 GPU 或 ONNX Runtime。仓库已包含 MNIST 模型和测试图片，运行示例无需下载模型或图片。使用 requirements.txt 统一安装所有 Python 依赖（NumPy、ONNX 和 Pillow）。
@@ -60,6 +62,17 @@ examples.onnx_demo 生成一个小型 ONNX 模型，并使用本引擎运行，�
 输入应包含一个**白字黑底**的手写数字。示例将图片转换为灰度、缩放至 28x28，再除以 255，得到范围为 [0,1] 的 float32 [1,1,28,28] 输入。不会自动反色、裁剪或居中。通过 --model 指定其他模型时，仍需使用兼容此输入形状的单输入 MNIST 模型。
 
 输出包括 `Predicted digit: 7`（对应 digit-7.png）、十个类别的原始分数、执行计划、内存规划和性能统计。原始分数不是概率。Trace 文件可导入支持 Chrome Trace 格式的时间线查看器；自定义输出目录需预先创建。
+
+### 1.4 运行你自己的 ONNX 模型
+
+`examples.run_onnx` 可加载任意 ONNX 模型，用随机输入（或 `.npy` 文件）运行，并打印耗时、优化后的算子分布和输出统计。加上 `--compare` 后，会与 ONNX Runtime（已安装时）逐输出比对，否则退回到较慢的 ONNX reference evaluator。
+
+```powershell
+.\.venv\Scripts\python.exe -m examples.run_onnx --model resnet50-v1-12.onnx --compare
+.\.venv\Scripts\python.exe -m examples.run_onnx --model yolo.onnx --shape images=1,3,640,640
+```
+
+形状必须是静态的。动态的 batch 维默认取 1；其他动态维度需用 `--shape NAME=D0,D1,...`（Python 中为 `load_onnx(path, input_shapes={...})`）指定。遇到不支持的算子时，导入错误会给出算子名和节点名。支持的算子和已验证的模型见 [docs/ONNX-Ops.md](docs/ONNX-Ops.md)。
 
 ## 2. 架构
 
@@ -172,16 +185,16 @@ flowchart LR
 
 ## 7. 范围与非目标
 
-- CPU 后端：静态形状、float32、纯单输出算子和 rank-2 MatMul。支持 NCHW 二维 Conv（group=1、dilation=1、可选 bias）和单输出 MaxPool（dilation=1、floor mode），以及显式 padding、VALID、SAME_UPPER 和 SAME_LOWER。Reshape 和 Transpose 始终复制到规划输出，而不引入复杂的内存别名。
+- CPU 后端：静态形状、float32、纯单输出算子。卷积、池化和 Resize 仅支持二维 NCHW。布局类算子（Reshape、Transpose、Slice 等）始终复制到规划输出，而不引入复杂的内存别名。算子清单见 [docs/ONNX-Ops.md](docs/ONNX-Ops.md)。
 - Fusion 是图层面的 AddRelu 重写：两个 NumPy ufunc 写入同一个输出，而非原生融合 Kernel。
 - 并行执行器使用 ThreadPoolExecutor 和依赖计数。仅支持 Naive 分配，并将所有输出保留到执行结束，避免不安全地套用串行存活区间。GIL 和 BLAS 内部线程可能降低性能。
 - Device placement 明确仅支持 CPU。IR lowering 生成解释器调度计划，而不是机器码。analysis/cost.py 是示意性的分析模型，不会自动驱动优化器。
-- 不支持动态形状、多输出算子、控制流、有状态算子、GPU 后端、训练、量化以及完整的 ONNX 规范。Importer 实现 opset 12–17 的有限子集（Softmax 仅支持 13–17），并拒绝不支持的属性或形态。本引擎不是生产级实现。
+- 不支持动态形状、多输出算子（Split 会被拆分，除外）、控制流、有状态算子、GPU 后端、训练、量化以及完整的 ONNX 规范。Importer 对清单内的算子支持 opset 7–21，遇到不支持的属性或形态会报错并指出节点。本引擎不是生产级实现。
 - 同一 Session 的运行由锁串行化。返回结果独立于复用 Buffer。不要向外暴露 Arena View，也不要在运行期间修改输入。
 
 ## 8. 验证
 
-核心 CPU 模块已在 Windows、Python 3.11 和 NumPy 2.4.6 环境中通过验证。测试覆盖三种内存策略、图优化与验证、形状推导、并行调度、实际地址复用、Arena 拆分与合并，以及输出持久性。安装 requirements.txt 后，ONNX 测试会将 Conv/MaxPool 输出与 ONNX reference evaluator 比较，并检查图片预处理。
+核心 CPU 模块已在 Windows、Python 3.11 和 NumPy 2.4.6 环境中通过验证。测试覆盖三种内存策略、图优化与验证、形状推导、并行调度、实际地址复用、Arena 拆分与合并，以及输出持久性。安装 requirements.txt 后，ONNX 测试会将每个支持的算子（约 40 个跨 opset 的单节点用例）与 ONNX reference evaluator 比较，检查形状子图折叠，并对仓库内十张 MNIST 图片分类。真实 ONNX Model Zoo 模型通过 `examples.run_onnx --compare` 与 ONNX Runtime 比对，见 [docs/ONNX-Ops.md](docs/ONNX-Ops.md)。
 
 ## 9. 项目结构
 
@@ -197,11 +210,13 @@ mini_engine/
   frontend/            模型导入
     onnx_importer.py     ONNX 子集导入器（需要 onnx 包）
   passes/              2. 图优化
-    constant_folding.py  cse.py  dce.py  fusion.py
+    constant_folding.py  fold_batchnorm.py  cse.py  dce.py  fusion.py
     pass_manager.py      运行 Pass 流水线，并在每个 Pass 后校验图
   kernels/             3. 算子实现（NumPy）
     registry.py          算子名 -> Kernel 分发
-    elementwise.py  tensor_ops.py  nn.py（Conv、MaxPool）
+    elementwise.py       Add/Sub/Mul/Div、Relu、Clip、Sigmoid
+    tensor_ops.py        MatMul/Gemm、布局、ReduceMean、Softmax
+    nn.py                Conv、池化、BatchNorm、Resize
   memory/              4. 内存管理
     liveness.py          基于出边计算存活区间
     static_planner.py    静态偏移规划器
@@ -214,10 +229,10 @@ mini_engine/
   analysis/            6. 分析
     cost.py              示意性 roofline 代价模型
     critical_path.py     最长依赖链
-examples/              demo、benchmark、ONNX 示例、MNIST 分类、MNIST 输入准备
+examples/              demo、benchmark、ONNX 示例、MNIST 分类、run_onnx（任意 ONNX 模型）、MNIST 输入准备
 models/                mnist-12.onnx 和十张 MNIST 测试图片
 tests/                 每个包对应一个测试模块（也可用 pytest 运行）
-docs/                  GPU 扩展设计练习
+docs/                  ONNX 算子支持说明、GPU 扩展设计练习
 ```
 
 依赖方向单一：`ir` ← `kernels` ← `passes`、`memory` ← `runtime`；`frontend` 和 `analysis` 只依赖 `ir`。

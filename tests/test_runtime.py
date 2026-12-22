@@ -74,7 +74,7 @@ class TestRuntime(unittest.TestCase):
             Node("Transpose", ("x",), "a", {"perm": [1, 0]}),
             Node("Reshape", ("a",), "b", {"shape": [6]}),
             Node("Concat", ("b", "b"), "c", {"axis": 0}),
-            Node("ReduceMean", ("c",), "y", {"axis": 0, "keepdims": False}),
+            Node("ReduceMean", ("c",), "y", {"axes": [0], "keepdims": False}),
         ], ("y",))
         x = np.arange(6, dtype=np.float32).reshape(2, 3)
         np.testing.assert_allclose(InferenceSession(g).run({"x": x})["y"], x.mean())

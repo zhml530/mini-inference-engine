@@ -3,8 +3,8 @@ import unittest
 import numpy as np
 
 from examples.models import model
-from mini_engine import Graph, Node, TensorType
-from mini_engine.passes import PassManager, constant_folding, cse, dce, fusion
+from mini_engine import Graph, InferenceSession, Node, TensorType
+from mini_engine.passes import PassManager, constant_folding, cse, dce, fold_batchnorm, fusion
 
 
 class TestPasses(unittest.TestCase):
@@ -15,7 +15,8 @@ class TestPasses(unittest.TestCase):
         self.assertLess(len(names), len(g.nodes))
         for removed in ("duplicate", "dead", "scale"):
             self.assertNotIn(removed, names)
-        self.assertEqual([r[0] for r in report], ["constant_folding", "cse", "dce", "fusion", "dce"])
+        self.assertEqual([r[0] for r in report],
+                         ["constant_folding", "fold_batchnorm", "cse", "dce", "fusion", "dce"])
         self.assertEqual(len(g.nodes), 9)  # the input graph is left untouched
 
     def test_constant_folding_chains(self):
@@ -42,6 +43,23 @@ class TestPasses(unittest.TestCase):
         dce(g)
         self.assertEqual([n.output for n in g.nodes], ["y"])
         self.assertEqual(g.constants, {})
+
+    def test_fold_batchnorm_into_conv(self):
+        rng = np.random.default_rng(1)
+        consts = {"w": rng.standard_normal((4, 3, 3, 3)).astype(np.float32),
+                  "s": rng.standard_normal(4).astype(np.float32),
+                  "b": rng.standard_normal(4).astype(np.float32),
+                  "m": rng.standard_normal(4).astype(np.float32),
+                  "v": rng.random(4).astype(np.float32) + 0.5}
+        g = Graph({"x": TensorType((1, 3, 8, 8))}, consts, [
+            Node("Conv", ("x", "w"), "c", {"pads": [1, 1, 1, 1]}),
+            Node("BatchNormalization", ("c", "s", "b", "m", "v"), "y", {"epsilon": 1e-3})], ("y",))
+        x = rng.standard_normal((1, 3, 8, 8)).astype(np.float32)
+        expected = InferenceSession(g, optimize=False).run({"x": x})["y"]
+        fold_batchnorm(g)
+        self.assertEqual([(n.op, n.output) for n in g.nodes], [("Conv", "y")])
+        np.testing.assert_allclose(InferenceSession(g, optimize=False).run({"x": x})["y"], expected,
+                                   rtol=1e-4, atol=1e-5)
 
     def test_fusion_requires_single_consumer(self):
         h = Graph({"x": TensorType((2,))}, {"c": np.ones(2, np.float32)},
