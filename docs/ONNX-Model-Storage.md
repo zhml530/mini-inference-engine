@@ -11,7 +11,7 @@
 假设已经训练好了一个最小的线性层：
 
 $$
-Y=\operatorname{ReLU}(XW+B)
+Y = \mathrm{ReLU}(XW + B)
 $$
 
 - 输入 $X$ 是 $1\times2$ 的 Float32 Tensor，推理前不知道实际数值。
