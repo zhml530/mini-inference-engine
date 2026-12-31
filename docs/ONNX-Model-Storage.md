@@ -58,6 +58,8 @@ flowchart LR
 
 这是一个概念模型，不是 ONNX JSON 编码。但它已经抓住了 ONNX IR 的核心设计。
 
+试着把第一行节点读成 `M = MatMul(X, W)`。`"X"` 和 `"W"` 都是名字，但 `X` 要等调用者传入，`W` 的数值已经保存在名为 `"W"` 的 initializer 里。下一行 `Add` 用同样的方式引用刚算出的 `"M"` 和预存的 `"B"`。
+
 JSON 能表达结构，却不适合把几亿个 Float32 参数都转成十进制文本：解析开销、文本长度、精确位模式、类型区分及 NaN/特殊数值的表示都需要额外处理。因此 ONNX 通常选用 **Protocol Buffers (Protobuf) 定义结构和二进制序列化，Tensor 数据使用适合数值的字节表示**。
 
 理解这三层非常重要：
@@ -200,17 +202,52 @@ flowchart LR
 
 ---
 
-## 4. GraphProto：ONNX 不显式保存 Edge
+## 4. GraphProto：initializer 和 node 如何连成计算图？
 
-Node 是一次调用一个 operator（或 model-local function）的描述，Node.inputs/outputs 是 **按端口顺序排列的 Value Name**。
+**按名字找值，按位置传参。** `graph.initializer` 和 `graph.node` 是图中的两个独立列表。节点不包含权重矩阵，也不记录权重在列表里的下标。它只在 `node.input` 中写出要用的值的名字。
 
-| Node | input | output |
+### 从 MatMul 的两个输入看起
+
+把第 1 节的例子展开，下面是同一个 `GraphProto` 的简化视图（省略类型和形状，直接展示张量数值）：
+
+```text
+graph.input
+    name="X"
+graph.initializer
+    name="W"    data=[[1, -2], [3, 4]]
+    name="B"    data=[-8, 1]
+graph.node
+    name="mm"    op_type="MatMul"    input=["X", "W"]    output=["M"]
+    name="add"   op_type="Add"       input=["M", "B"]    output=["Z"]
+    name="relu"  op_type="Relu"      input=["Z"]         output=["Y"]
+graph.output
+    name="Y"
+```
+
+读到 `mm` 时，沿着每个输入名往回找：
+
+| MatMul 的端口 | 名字匹配到哪里 | 运行时拿到什么 |
 |---|---|---|
-| MatMul | X, W | M |
-| Add | M, B | Z |
-| Relu | Z | Y |
+| `input[0] = "X"` | `graph.input` 中 `name="X"` 的输入声明 | 调用者传入的左矩阵 `[[1, 2]]` |
+| `input[1] = "W"` | `graph.initializer` 中 `name="W"` 的 `TensorProto` | 模型提供的右矩阵 `[[1, -2], [3, 4]]` |
 
-没有单独的 EdgeProto 或 pointer/adjacency list。M 的定义在 MatMul.outputs[0]，使用在 Add.inputs[0]。这足以恢复边：
+所以，**`W` 是 `MatMul` 的输入，却不是这个模型要求调用者提供的输入**。交换 initializer 列表中 `W` 和 `B` 的顺序不影响计算；交换 `MatMul` 的两个输入名则会变成 `W @ X`，在本例中连矩阵维度都不匹配。
+
+### 从预存的权重到运行时的中间值
+
+可以把推理过程想成维护一张“名字 → 张量”的表。开始时，模型提供 `W`、`B`，调用者提供 `X`。每个节点按输入名取值，算完后按输出名登记结果：
+
+| 执行的节点 | 按输入顺序计算 | 表中新增的值 |
+|---|---|---|
+| `mm` | `MatMul(X, W)`：`[[1×1 + 2×3, 1×(-2) + 2×4]]` | `M = [[7, 6]]` |
+| `add` | `Add(M, B)`：`[[7 - 8, 6 + 1]]` | `Z = [[-1, 7]]` |
+| `relu` | `Relu(Z)`：把负数置零 | `Y = [[0, 7]]` |
+
+最后，`graph.output` 指定返回名为 `Y` 的值。`M` 和 `Z` 的**名字**存在文件里，**数值**要到推理时才产生。实际引擎可以在加载时就把名字转换为第 2 节的 `ValueId`，不必每次推理都查字符串。
+
+### 图里的边存在哪里？
+
+ONNX 不单独保存 `EdgeProto`。例如，`mm.output[0]` 和 `add.input[0]` 都写着 `"M"`，就表示 `MatMul` 的结果要送到 `Add` 的第一个输入。同理，若另一个节点也读取 `"M"`，图上就多了一条分支：
 
 ```mermaid
 flowchart LR
